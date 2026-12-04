@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -311,7 +312,13 @@ func (md *MetaData) unifyStruct(mapping any, rv reflect.Value) error {
 		return md.e("type mismatch for %s: expected table but found %s", rv.Type().String(), fmtType(mapping))
 	}
 
-	for key, datum := range tmap {
+	keys := make([]string, 0, len(tmap))
+	for key := range tmap {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		datum := tmap[key]
 		var f *field
 		fields := cachedTypeFields(rv.Type())
 		for i := range fields {
