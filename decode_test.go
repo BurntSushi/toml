@@ -283,6 +283,36 @@ func TestDecodeIgnoreFields(t *testing.T) {
 	}
 }
 
+func TestDecodeCaseDuplicateKey(t *testing.T) {
+	var conf struct {
+		Fish string `toml:"fish"`
+	}
+	for i := 0; i < 50; i++ {
+		conf.Fish = ""
+		if _, err := Decode("fish = \"Cod\"\nFish = \"Shark\"\n", &conf); err != nil {
+			t.Fatal(err)
+		}
+		if conf.Fish != "Cod" {
+			t.Fatalf("iteration %d: got %q, want %q", i, conf.Fish, "Cod")
+		}
+	}
+}
+
+func TestDecodeCaseDuplicateKeyNoTag(t *testing.T) {
+	var conf struct {
+		Fish string
+	}
+	for i := 0; i < 50; i++ {
+		conf.Fish = ""
+		if _, err := Decode("FISH = \"A\"\nfish = \"B\"\n", &conf); err != nil {
+			t.Fatal(err)
+		}
+		if conf.Fish != "B" {
+			t.Fatalf("iteration %d: got %q, want %q", i, conf.Fish, "B")
+		}
+	}
+}
+
 func TestDecodePointers(t *testing.T) {
 	type Object struct {
 		Type        string
