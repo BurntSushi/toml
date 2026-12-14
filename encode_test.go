@@ -1427,3 +1427,28 @@ k1 = "a"
 		t.Fatalf("\nhave: %s\nwant: %s", h, w)
 	}
 }
+
+func TestEncodeInlineTableDirectAndSubFieldsComma(t *testing.T) {
+	type nested struct{ C int }
+	type value struct {
+		A int
+		B nested
+		C int
+	}
+	val := struct{ V []any }{
+		V: []any{1, value{A: 1, B: nested{C: 2}, C: 3}},
+	}
+	got, err := Marshal(val)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "V = [1, {A = 1, C = 3, B = {C = 2}}]\n"
+	if string(got) != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// The emitted document must be valid TOML that round-trips.
+	var out struct{ V []any }
+	if _, err := Decode(string(got), &out); err != nil {
+		t.Fatalf("emitted TOML is invalid: %v\n%s", err, got)
+	}
+}

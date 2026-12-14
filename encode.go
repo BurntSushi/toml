@@ -503,8 +503,8 @@ func (enc *Encoder) eStruct(key Key, rv reflect.Value, inline bool) {
 	}
 	addFields(rt, rv, nil)
 
-	writeFields := func(fields [][]int, totalFields int) {
-		for _, fieldIndex := range fields {
+	writeFields := func(fields [][]int, trailC bool) {
+		for i, fieldIndex := range fields {
 			fieldType := rt.FieldByIndex(fieldIndex)
 			fieldVal := rv.FieldByIndex(fieldIndex)
 
@@ -533,7 +533,7 @@ func (enc *Encoder) eStruct(key Key, rv reflect.Value, inline bool) {
 
 			if inline {
 				enc.writeKeyValue(Key{keyName}, fieldVal, true)
-				if fieldIndex[0] != totalFields-1 {
+				if trailC || i != len(fields)-1 {
 					enc.write(", ")
 				}
 			} else {
@@ -546,9 +546,8 @@ func (enc *Encoder) eStruct(key Key, rv reflect.Value, inline bool) {
 		enc.write("{")
 	}
 
-	l := len(fieldsDirect) + len(fieldsSub)
-	writeFields(fieldsDirect, l)
-	writeFields(fieldsSub, l)
+	writeFields(fieldsDirect, len(fieldsSub) > 0)
+	writeFields(fieldsSub, false)
 	if inline {
 		enc.write("}")
 	}
