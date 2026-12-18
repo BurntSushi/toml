@@ -341,6 +341,29 @@ func TestDecodeBadDatetime(t *testing.T) {
 	}
 }
 
+func TestDecodeDatetimeOffsetRange(t *testing.T) {
+	for _, s := range []string{"+00:60", "-00:60", "+12:60", "+24:00", "-24:00", "+25:00", "+00:99"} {
+		var x struct{ T time.Time }
+		input := "T = 1979-05-27T07:32:00" + s
+		if _, err := Decode(input, &x); err == nil {
+			t.Errorf("no error for offset %q; decoded as %s", s, x.T.Format(time.RFC3339))
+		}
+		input = "T = 1979-05-27T07:32" + s
+		if _, err := Decode(input, &x); err == nil {
+			t.Errorf("no error for offset %q without seconds; decoded as %s", s, x.T.Format(time.RFC3339))
+		}
+	}
+
+	for _, s := range []string{"Z", "z", "+00:00", "-00:00", "+23:59", "-23:59", "+05:30"} {
+		var x struct{ T time.Time }
+		for _, input := range []string{"T = 1979-05-27T07:32:00" + s, "T = 1979-05-27T07:32:00.123" + s, "T = 1979-05-27T07:32" + s} {
+			if _, err := Decode(input, &x); err != nil {
+				t.Errorf("%q: %s", input, err)
+			}
+		}
+	}
+}
+
 type sphere struct {
 	Center [3]float64
 	Radius float64

@@ -317,12 +317,6 @@ func TestToml(t *testing.T) {
 		SkipTests: []string{
 			fixedInGo123,
 
-			// Go accepts e.g. 12:60, which becomes 13:00, but rejects :61.
-			// TODO: might be bug in Go? It was changed before but I'm not sure
-			// if accepting :60 was intentional.
-			// Ref: https://github.com/BurntSushi/toml/issues/407
-			"invalid/datetime/offset-overflow-minute",
-
 			// TODO: fix this; we allow appending to tables, but shouldn't.
 			"invalid/array/extend-defined-aot",
 			"invalid/inline-table/duplicate-key-03",

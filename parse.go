@@ -363,7 +363,7 @@ func (p *parser) valueDatetime(it item) (any, tomlType) {
 	for _, dt := range dtTypes {
 		t, err = time.ParseInLocation(dt.fmt, it.val, dt.zone)
 		if err == nil {
-			if missingLeadingZero(it.val, dt.fmt) {
+			if missingLeadingZero(it.val, dt.fmt) || invalidOffset(it.val, dt.fmt) {
 				p.panicErr(it, errParseDate{it.val})
 			}
 			ok = true
@@ -391,6 +391,20 @@ func missingLeadingZero(d, l string) bool {
 		}
 	}
 	return false
+}
+
+// Go's time.Parse() accepts an offset hour of 24 and an offset minute of 60
+// (which it carries over to the hour, so +00:60 becomes +01:00), but TOML only
+// allows 00-23 and 00-59. https://github.com/BurntSushi/toml/issues/407
+func invalidOffset(d, l string) bool {
+	if !strings.HasSuffix(l, "Z07:00") || len(d) < len("+07:00") {
+		return false
+	}
+	off := d[len(d)-len("+07:00"):]
+	if (off[0] != '+' && off[0] != '-') || off[3] != ':' {
+		return false // "Z", or not something time.Parse() accepted as offset.
+	}
+	return off[1:3] > "23" || off[4:6] > "59"
 }
 
 func (p *parser) valueArray(it item) (any, tomlType) {
