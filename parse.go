@@ -3,6 +3,7 @@ package toml
 import (
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -19,10 +20,13 @@ type parser struct {
 	currentKey string   // Base key name for everything except hashes.
 	pos        Position // Current position in the TOML file.
 
-	ordered   []Key               // List of keys in the order that they appear in the TOML data.
-	keyInfo   map[string]keyInfo  // Map keyname → info about the TOML key.
-	mapping   map[string]any      // Map keyname → key value.
-	implicits map[string]struct{} // Record implicit keys (e.g. "key.group.names").
+	ordered                  []Key                // List of keys in the order that they appear in the TOML data.
+	keyInfo                  map[string]keyInfo   // Map keyname → info about the TOML key.
+	mapping                  map[string]any       // Map keyname → key value.
+	implicits                map[string]struct{}  // Record implicit keys (e.g. "key.group.names").
+	inlineTables             map[uintptr]struct{} // Identity of maps defined by inline tables; closed to further definition.
+	headerTables             map[uintptr]struct{} // Identity of maps defined by [table] headers; dotted keys may not extend them.
+	justCompletedInlineTable uintptr              // Identity of the inline table just parsed; its final setValue is not a redefinition.
 }
 
 type keyInfo struct {
@@ -64,12 +68,14 @@ func parse(data string, maxDepth int) (p *parser, err error) {
 	}
 
 	p = &parser{
-		lx:        lex(data),
-		maxDepth:  maxDepth,
-		keyInfo:   make(map[string]keyInfo),
-		mapping:   make(map[string]any),
-		ordered:   make([]Key, 0),
-		implicits: make(map[string]struct{}),
+		lx:           lex(data),
+		maxDepth:     maxDepth,
+		keyInfo:      make(map[string]keyInfo),
+		mapping:      make(map[string]any),
+		ordered:      make([]Key, 0),
+		implicits:    make(map[string]struct{}),
+		inlineTables: make(map[uintptr]struct{}),
+		headerTables: make(map[uintptr]struct{}),
 	}
 	for {
 		item := p.next()
@@ -165,6 +171,7 @@ func (p *parser) topLevel(item item) {
 		p.assertEqual(itemTableEnd, name.typ)
 
 		p.addContext(key, false)
+		p.markHeaderTable(key)
 		p.setType("", tomlHash, item.pos)
 		p.ordered = append(p.ordered, key)
 	case itemArrayTableStart: // [[ .. ]]
@@ -177,6 +184,7 @@ func (p *parser) topLevel(item item) {
 		p.assertEqual(itemArrayTableEnd, name.typ)
 
 		p.addContext(key, true)
+		p.markHeaderTable(key)
 		p.setType("", tomlArrayHash, item.pos)
 		p.ordered = append(p.ordered, key)
 	case itemKeyStart: // key = ..
@@ -489,6 +497,14 @@ func (p *parser) valueInlineTable(it item, parentIsArray bool) (any, tomlType) {
 		/// Restore context.
 		p.context = prevContext
 	}
+	// The inline table is now complete and closed: no later dotted
+	// key or table header may add keys to it. Record the identity of
+	// the map stored in the mapping (not the key path, since elements
+	// of a table array share a path).
+	if m, ok := p.lookupMap(p.context); ok {
+		p.inlineTables[reflect.ValueOf(m).Pointer()] = struct{}{}
+		p.justCompletedInlineTable = reflect.ValueOf(m).Pointer()
+	}
 	p.context = outerContext
 	p.currentKey = outerKey
 	return topHash, tomlHash
@@ -580,6 +596,11 @@ func (p *parser) addContext(key Key, array bool) {
 		case []map[string]any:
 			hashContext = t[len(t)-1]
 		case map[string]any:
+			// Inline tables are closed once defined; a later header or
+			// dotted key may not add keys to one.
+			if _, ok := p.inlineTables[reflect.ValueOf(t).Pointer()]; ok {
+				p.panicf("Key '%s' has already been defined.", keyContext)
+			}
 			hashContext = t
 		default:
 			p.panicf("Key '%s' was already created as a hash.", keyContext)
@@ -612,6 +633,10 @@ func (p *parser) addContext(key Key, array bool) {
 // It will make sure that the key hasn't already been defined, account for
 // implicit key groups.
 func (p *parser) setValue(key string, value any) {
+	// The "just completed" allowance applies to exactly one setValue:
+	// the one that finishes the inline table just parsed.
+	defer func() { p.justCompletedInlineTable = 0 }()
+
 	var (
 		tmpHash    any
 		ok         bool
@@ -637,6 +662,34 @@ func (p *parser) setValue(key string, value any) {
 	keyContext = append(keyContext, key)
 
 	if _, ok := hash[key]; ok {
+		// Only an implicitly created hash may be "redefined" here.
+		// A scalar, a plain array, or an array of tables is never an
+		// implicit placeholder (a dotted key must not clobber it), and
+		// an inline table is closed once defined.
+		if existing, isMap := hash[key].(map[string]any); isMap {
+			id := reflect.ValueOf(existing).Pointer()
+			if _, ok := p.inlineTables[id]; ok && id != p.justCompletedInlineTable {
+				p.panicf("Key '%s' has already been defined.", keyContext)
+			}
+			if _, ok := p.headerTables[id]; ok {
+				// A header-defined table may not be extended with
+				// dotted keys from a parent context.
+				p.panicf("Key '%s' has already been defined.", keyContext)
+			}
+			if _, isMapValue := value.(map[string]any); !isMapValue {
+				// A scalar or array value must not redefine a table
+				// that was created implicitly by a dotted key.
+				p.panicf("Key '%s' has already been defined.", keyContext)
+			}
+		} else if _, isTableArray := hash[key].([]map[string]any); !isTableArray {
+			p.panicf("Key '%s' has already been defined.", keyContext)
+		} else if _, isArrayValue := value.([]any); !isArrayValue {
+			// A dotted key or header must not drill into an array of
+			// tables that was defined by a [[...]] header. (Assigning
+			// a plain array value, as for inline tables inside an
+			// array literal, is fine.)
+			p.panicf("Key '%s' has already been defined.", keyContext)
+		}
 		// Normally redefining keys isn't allowed, but the key could have been
 		// defined implicitly and it's allowed to be redefined concretely. (See
 		// the `valid/implicit-and-explicit-after.toml` in toml-test)
@@ -695,6 +748,39 @@ func (p *parser) removeImplicit(key Key)     { delete(p.implicits, key.String())
 func (p *parser) isImplicit(key Key) bool    { _, ok := p.implicits[key.String()]; return ok }
 func (p *parser) isArray(key Key) bool       { return p.keyInfo[key.String()].tomlType == tomlArray }
 func (p *parser) addImplicitContext(key Key) { p.addImplicit(key); p.addContext(key, false) }
+
+// lookupMap walks the mapping along key, drilling into the most recent
+// element of table arrays, and returns the map found at the end.
+func (p *parser) lookupMap(key Key) (map[string]any, bool) {
+	hash := p.mapping
+	for _, k := range key {
+		v, ok := hash[k]
+		if !ok {
+			return nil, false
+		}
+		switch t := v.(type) {
+		case []map[string]any:
+			if len(t) == 0 {
+				return nil, false
+			}
+			hash = t[len(t)-1]
+		case map[string]any:
+			hash = t
+		default:
+			return nil, false
+		}
+	}
+	return hash, true
+}
+
+// markHeaderTable records the map at key as defined by a [table] or
+// [[table]] header, so dotted keys in a parent context may not
+// extend it later.
+func (p *parser) markHeaderTable(key Key) {
+	if m, ok := p.lookupMap(key); ok {
+		p.headerTables[reflect.ValueOf(m).Pointer()] = struct{}{}
+	}
+}
 
 // current returns the full key name of the current context.
 func (p *parser) current() string {

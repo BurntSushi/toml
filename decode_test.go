@@ -1163,6 +1163,45 @@ func TestDecodeParallel(t *testing.T) {
 	wg.Wait()
 }
 
+// TestParseRejectsExtendingClosedTables covers #470: dotted keys and
+// table headers must not extend a value that was already defined as an
+// inline table, an array, or a table defined by a header.
+func TestParseRejectsExtendingClosedTables(t *testing.T) {
+	invalid := []string{
+		"a = []\na.b = ''",
+		"a = {}\na.b = ''",
+		"arr = [1]\narr.x = 1",
+		"a = {b = 1}\na.c = 2",
+		"a = {b = 1}\n[a.c]",
+		"a = {}\n[a]",
+		"[a.b]\n[a]\nb.c = ''",
+		"[[tab.arr]]\n[tab]\narr.val1=1",
+		"a.b = 1\na.b.c = 2",
+		"a = {b = {c = 1}, b.d = 2}",
+	}
+	for _, doc := range invalid {
+		var m map[string]any
+		if _, err := Decode(doc, &m); err == nil {
+			t.Errorf("expected error for %q, decoded %v", doc, m)
+		}
+	}
+
+	valid := []string{
+		"[a]\n[a.b]",
+		"[a.b]\n[a]",
+		"a.b = 1\na.c = 2",
+		"a = {b.c = 1}",
+		"[[a]]\nb = 1",
+		"a = {b = 1}",
+	}
+	for _, doc := range valid {
+		var m map[string]any
+		if _, err := Decode(doc, &m); err != nil {
+			t.Errorf("unexpected error for %q: %v", doc, err)
+		}
+	}
+}
+
 // errorContains checks if the error message in have contains the text in
 // want.
 //
