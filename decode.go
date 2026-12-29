@@ -120,6 +120,7 @@ const (
 type Decoder struct {
 	r        io.Reader
 	maxDepth int
+	maxBytes int64
 }
 
 // NewDecoder creates a new Decoder.
@@ -132,6 +133,13 @@ func NewDecoder(r io.Reader) *Decoder {
 //
 // The default is 128. Set to <=0 to disable the limit.
 func (dec *Decoder) MaxDepth(l int) { dec.maxDepth = l }
+
+// MaxBytes sets the maximum size of the input to decode.
+//
+// A value <= 0 disables the limit (the default), which preserves existing
+// behavior but allows unbounded input. For untrusted input, set a limit to
+// avoid excessive memory usage.
+func (dec *Decoder) MaxBytes(n int64) { dec.maxBytes = n }
 
 var (
 	unmarshalToml = reflect.TypeOf((*Unmarshaler)(nil)).Elem()
@@ -166,9 +174,24 @@ func (dec *Decoder) Decode(v any) (MetaData, error) {
 
 	// TODO: parser should read from io.Reader? Or at the very least, make it
 	// read from []byte rather than string
-	data, err := io.ReadAll(dec.r)
+	r := dec.r
+	if dec.maxBytes > 0 {
+		// Read one byte past the limit to detect oversized input without
+		// buffering more than necessary. Avoid overflowing int64 when maxBytes
+		// is math.MaxInt64: no input can exceed that many bytes in memory, so
+		// capping the read at math.MaxInt64 is equivalent.
+		limit := dec.maxBytes
+		if limit < math.MaxInt64 {
+			limit++
+		}
+		r = io.LimitReader(dec.r, limit)
+	}
+	data, err := io.ReadAll(r)
 	if err != nil {
 		return MetaData{}, err
+	}
+	if dec.maxBytes > 0 && int64(len(data)) > dec.maxBytes {
+		return MetaData{}, fmt.Errorf("toml: input exceeds maximum size of %d bytes", dec.maxBytes)
 	}
 
 	p, err := parse(string(data), dec.maxDepth)

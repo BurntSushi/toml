@@ -500,3 +500,35 @@ At line 2, column 11-13:
 		t.Errorf("\nwant:\n%s\nhave:\n%s", want, have)
 	}
 }
+
+// TestParseErrorLineField checks that the deprecated ParseError.Line field
+// agrees with Position.Line on parser error paths that report a token item.
+func TestParseErrorLineField(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  string
+		want int
+	}{
+		// panicErr: integer out of range for int64.
+		{"panicErr", "x = 1\ny = 9999999999999999999999999999\n", 2},
+		// panicItemf: integer with leading zeroes.
+		{"panicItemf", "x = 1\ny = 01\n", 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var m map[string]any
+			_, err := toml.Decode(tt.doc, &m)
+			var pErr toml.ParseError
+			if !errors.As(err, &pErr) {
+				t.Fatalf("err is not a ParseError: %#v", err)
+			}
+			if pErr.Line != tt.want {
+				t.Errorf("ParseError.Line: have %d, want %d", pErr.Line, tt.want)
+			}
+			if pErr.Line != pErr.Position.Line {
+				t.Errorf("ParseError.Line (%d) != Position.Line (%d)", pErr.Line, pErr.Position.Line)
+			}
+		})
+	}
+}

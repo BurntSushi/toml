@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"reflect"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"testing"
 	"testing/fstest"
+	"testing/iotest"
 	"time"
 
 	"github.com/BurntSushi/toml/internal"
@@ -1281,5 +1283,104 @@ func TestMaxDepth(t *testing.T) {
 				t.Fatalf("wrong error\nhave: %q\nwant: %q", err, tt.wantErr)
 			}
 		})
+	}
+}
+
+func TestMaxBytes(t *testing.T) {
+	const doc = "a = 42\n" // 7 bytes
+
+	tests := []struct {
+		name     string
+		doc      string
+		maxBytes int64
+		want     map[string]any
+		wantErr  string
+	}{
+		{"smaller than limit", doc, 8, map[string]any{"a": int64(42)}, ""},
+		{"exactly at limit", doc, 7, map[string]any{"a": int64(42)}, ""},
+		{"one byte over limit", doc, 6, nil, "toml: input exceeds maximum size of 6 bytes"},
+		{"limit of one byte", doc, 1, nil, "toml: input exceeds maximum size of 1 bytes"},
+		{"zero disables limit", doc, 0, map[string]any{"a": int64(42)}, ""},
+		{"negative disables limit", doc, -1, map[string]any{"a": int64(42)}, ""},
+		{"math.MinInt64 disables limit", doc, math.MinInt64, map[string]any{"a": int64(42)}, ""},
+		{"large limit", doc, math.MaxInt32, map[string]any{"a": int64(42)}, ""},
+		{"math.MaxInt64 limit", doc, math.MaxInt64, map[string]any{"a": int64(42)}, ""},
+		{"empty input", "", 1, map[string]any{}, ""},
+		{"empty input with zero limit", "", 0, map[string]any{}, ""},
+		{"multibyte UTF-8 within limit", "a = \"é\"\n", 9, map[string]any{"a": "é"}, ""},
+		{"multibyte UTF-8 over limit", "a = \"é\"\n", 6, nil, "toml: input exceeds maximum size of 6 bytes"},
+		{"invalid TOML within limit", "a = ", 100, nil, `toml: line 1 (last key "a"): unexpected EOF; expected value`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			d := NewDecoder(strings.NewReader(tt.doc))
+			d.MaxBytes(tt.maxBytes)
+
+			var m map[string]any
+			_, err := d.Decode(&m)
+			if !errorContains(err, tt.wantErr) {
+				t.Fatalf("wrong error\nhave: %q\nwant: %q", err, tt.wantErr)
+			}
+			if tt.wantErr == "" && !reflect.DeepEqual(m, tt.want) {
+				t.Errorf("wrong decode\nhave: %#v\nwant: %#v", m, tt.want)
+			}
+		})
+	}
+}
+
+// countingReader counts the number of bytes read from r.
+type countingReader struct {
+	r io.Reader
+	n int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n += int64(n)
+	return n, err
+}
+
+func TestMaxBytesReadBound(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 100; i++ {
+		fmt.Fprintf(&b, "k%d = 1\n", i)
+	}
+	doc := b.String()
+
+	for _, limit := range []int64{1, 10, int64(len(doc)) - 1, int64(len(doc))} {
+		r := &countingReader{r: strings.NewReader(doc)}
+		d := NewDecoder(r)
+		d.MaxBytes(limit)
+
+		var m map[string]any
+		_, err := d.Decode(&m)
+		if int64(len(doc)) > limit {
+			if !errorContains(err, fmt.Sprintf("toml: input exceeds maximum size of %d bytes", limit)) {
+				t.Fatalf("limit %d: wrong error\nhave: %q", limit, err)
+			}
+		} else if err != nil {
+			t.Fatalf("limit %d: unexpected error: %v", limit, err)
+		}
+		// At most limit+1 bytes should be read to detect an oversized input.
+		want := int64(len(doc))
+		if limit+1 < want {
+			want = limit + 1
+		}
+		if r.n > want {
+			t.Errorf("limit %d: read %d bytes, want at most %d", limit, r.n, want)
+		}
+	}
+}
+
+func TestMaxBytesReaderError(t *testing.T) {
+	want := errors.New("read failed")
+	d := NewDecoder(iotest.ErrReader(want))
+	d.MaxBytes(10)
+
+	var m map[string]any
+	_, err := d.Decode(&m)
+	if !errors.Is(err, want) {
+		t.Fatalf("wrong error\nhave: %v\nwant: %v", err, want)
 	}
 }
