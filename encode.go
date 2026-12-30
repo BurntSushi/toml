@@ -217,6 +217,9 @@ func (enc *Encoder) encode(key Key, rv reflect.Value) {
 func (enc *Encoder) eElement(rv reflect.Value) {
 	switch v := rv.Interface().(type) {
 	case time.Time: // Using TextMarshaler adds extra quotes, which we don't want.
+		if err := validateTime(v); err != nil {
+			encPanic(err)
+		}
 		format := time.RFC3339Nano
 		switch v.Location() {
 		case internal.LocalDatetime:
@@ -320,6 +323,20 @@ func (enc *Encoder) eElement(rv reflect.Value) {
 	default:
 		encPanic(fmt.Errorf("unexpected type: %s", fmtType(rv.Interface())))
 	}
+}
+
+func validateTime(t time.Time) error {
+	if year := t.Year(); year < 0 || year > 9999 {
+		return fmt.Errorf("toml: cannot encode time with year %d outside [0,9999]", year)
+	}
+	_, offset := t.Zone()
+	if offset <= -24*60*60 || offset >= 24*60*60 {
+		return fmt.Errorf("toml: cannot encode time with zone offset %ds outside (-24h,+24h)", offset)
+	}
+	if offset%60 != 0 {
+		return fmt.Errorf("toml: cannot encode time with zone offset %ds not aligned to a whole minute", offset)
+	}
+	return nil
 }
 
 // By the TOML spec, all floats must have a decimal with at least one number on
