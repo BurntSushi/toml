@@ -87,7 +87,7 @@ func (p *parser) panicErr(it item, err error) {
 		Message:  err.Error(),
 		err:      err,
 		Position: it.pos.withCol(p.lx.input),
-		Line:     it.pos.Len,
+		Line:     it.pos.Line,
 		LastKey:  p.current(),
 	})
 }
@@ -96,7 +96,7 @@ func (p *parser) panicItemf(it item, format string, v ...any) {
 	panic(ParseError{
 		Message:  fmt.Sprintf(format, v...),
 		Position: it.pos.withCol(p.lx.input),
-		Line:     it.pos.Len,
+		Line:     it.pos.Line,
 		LastKey:  p.current(),
 	})
 }

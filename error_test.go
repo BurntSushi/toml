@@ -93,6 +93,9 @@ At line 1, column 7:
 			if !strings.Contains(want, tt.err) {
 				t.Fatalf("\nwant:\n%s\nhave:\n%s", tt.err, want)
 			}
+			if pErr.Line != pErr.Position.Line {
+				t.Fatalf("pErr.Line (%d) != pErr.Position.Line (%d)\n%s", pErr.Line, pErr.Position.Line, pErr)
+			}
 		})
 	}
 }
@@ -350,6 +353,9 @@ func TestParseError(t *testing.T) {
 			// tt.err = strings.ReplaceAll(tt.err, " ", "·")
 			if have != tt.err {
 				t.Fatalf("\nwant:\n%s\nhave:\n%s", tt.err, have)
+			}
+			if pErr.Line != pErr.Position.Line {
+				t.Fatalf("pErr.Line (%d) != pErr.Position.Line (%d)\n%s", pErr.Line, pErr.Position.Line, pErr)
 			}
 		})
 	}
